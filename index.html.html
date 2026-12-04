@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Campus Notes | ITM4208 Mobile Prototype</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e5eeea;color:#182c29;font:16px/1.5 Arial,sans-serif}
+.layout{max-width:1040px;margin:auto;padding:42px 24px;display:grid;grid-template-columns:1fr 420px;gap:65px;align-items:start}
+aside{padding-top:25px}h1,h2,h3,p{margin:0 0 12px}h1{font-size:52px;line-height:1.03;letter-spacing:-2px;margin:22px 0}h2{font-size:29px;line-height:1.15}h3{font-size:17px}
+.kicker{font-size:12px;font-weight:bold;letter-spacing:.12em;text-transform:uppercase;color:#356359}
+.tasks{display:grid;gap:10px;margin:26px 0}.tasks button{text-align:left;background:#f6faf8}
+button,input,textarea{font:inherit}button{cursor:pointer;color:inherit;background:white;border:1px solid #a8beb5;border-radius:10px;min-height:44px;padding:8px 12px}
+button:hover{background:#dcece5}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #377a69;outline-offset:2px}
+.primary{background:#245d51;color:white;border-color:#245d51}.primary:hover{background:#17493e}
+.phone{background:#fbfdfa;border:1px solid #abbfb6;border-radius:28px;overflow:hidden;box-shadow:0 18px 45px #18352a20}
+header,nav{padding:12px 16px;border-bottom:1px solid #d6e4dd;display:flex;gap:8px;align-items:center;justify-content:space-between}
+nav{border-bottom:0;border-top:1px solid #d6e4dd;display:grid;grid-template-columns:repeat(4,1fr);gap:6px}nav button{font-size:13px;padding:7px 4px}nav [aria-current]{background:#dcece5;font-weight:bold}
+main{min-height:495px;padding:23px 18px}.stack{display:grid;gap:9px;margin:15px 0}.row{text-align:left;width:100%}.sub{display:block;color:#43675d;font-size:13px}.small{font-size:13px;color:#435f56}.controls{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+label.field{display:block;font-weight:bold;margin:12px 0}input:not([type=checkbox]),textarea{display:block;width:100%;margin-top:5px;padding:9px;border:1px solid #8caea0;border-radius:8px;color:inherit;background:white}textarea{min-height:105px;resize:vertical}
+.check{display:flex;align-items:center;gap:9px;min-height:45px;padding:8px;border-bottom:1px solid #d6e4dd}.check input{width:19px;height:19px}
+.notice{background:#dcece5;padding:10px 16px;border-top:1px solid #c1dacf}.notice:empty{display:none}.note{white-space:pre-wrap;overflow-wrap:anywhere}.danger{color:#842b22}
+@media(max-width:810px){.layout{grid-template-columns:minmax(0,460px);justify-content:center;gap:20px;padding:18px 12px}aside{padding:0}h1{font-size:36px;margin:9px 0}.tasks{grid-template-columns:1fr 1fr;margin:14px 0}main{min-height:355px}}
+</style>
+<div class="layout">
+<aside>
+<p class="kicker">ITM4208 · Interactive redesign</p>
+<h1>Campus Notes</h1>
+<p>A mobile productivity prototype based on the Notion UX evaluation.</p>
+<div class="tasks" aria-label="Guided tasks">
+<button data-act="guide-create"><b>1. Capture a note</b><span class="sub">Open the labelled New page action.</span></button>
+<button data-act="guide-search"><b>2. Find the right note</b><span class="sub">Distinguish notes with the same name.</span></button>
+<button data-act="guide-offline"><b>3. Prepare for a commute</b><span class="sub">Check download coverage and retry.</span></button>
+<button data-act="guide-restore"><b>4. Recover a note</b><span class="sub">Move a page to Trash, then undo.</span></button>
+</div>
+<button data-act="reset">Reset demo</button>
+</aside>
+<section class="phone" aria-label="Mobile workspace prototype">
+<header><b>Student Workspace</b><button id="connection" data-act="connection" aria-pressed="false">Online</button></header>
+<main id="screen" tabindex="-1"></main>
+<div class="notice" id="notice"></div>
+<div id="announcement" role="status" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></div>
+<nav aria-label="Workspace">
+<button data-act="home">Home</button><button data-act="search">Search</button><button data-act="trash">Trash</button><button data-act="new" class="primary">+ New page</button>
+</nav>
+</section></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const seed=()=>[
+{id:1,title:'Meeting notes',parent:'UX Design',body:'Agree on four tasks for the usability walkthrough.',status:'Ready'},
+{id:2,title:'Meeting notes',parent:'Finance',body:'Review the capital budgeting examples before Friday.',status:'Not downloaded'},
+{id:3,title:'Week 4 readings',parent:'UX Design',body:'Read the assigned material on visibility of system status and error recovery.',status:'Not downloaded'}];
+const projects=['UX Design','Finance'];
+let pages,screen,project,current,query,offline,toast,timer,selected,failNext,draft,sequence=0;
+function reset(){
+ clearTimeout(timer); sequence++; pages=seed(); screen='home'; project='UX Design'; current=null;
+ query='';offline=false;toast=null;selected=new Set();failNext=true;draft={};render();
+}
+const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const button=(act,label,id='',cls='')=>'<button class="'+cls+'" data-act="'+act+'" data-id="'+id+'">'+label+'</button>';
+const active=()=>pages.filter(p=>!p.deleted);
+function rows(list){
+ return list.length ? list.map(p=>button('open','<b>'+esc(p.title)+'</b><span class="sub">'+esc(p.parent)+' · '+esc(p.status)+'</span>',p.id,'row')).join(''):'<p class="small">No matching pages.</p>';
+}
+function showNotice(){
+ $('notice').innerHTML=toast ? '<span>'+esc(toast.text)+'</span>'+(toast.id ? '<div class="controls">'+button('restore','Undo',toast.id)+button('trash','View Trash')+'</div>':''):'';
+}
+function notify(text,id){
+ clearTimeout(timer);toast={text,id};showNotice();$('announcement').textContent=text;
+ timer=setTimeout(()=>{toast=null;showNotice()},id?12000:4500);
+}
+function render(focus=false){
+ const p=pages.find(item=>item.id===current);
+ const ux=active().filter(item=>item.parent===project);
+ $('connection').textContent=offline?'Offline demo':'Online';
+ $('connection').setAttribute('aria-pressed',offline);
+ document.querySelectorAll('nav button').forEach(b=>{
+ const on=b.dataset.act===screen;
+ if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+ });
+ let html='';
+ if(screen==='home') html='<p class="kicker">Workspace</p><h2>Home</h2>'+button('search','Find a page','','row')+
+ '<div class="stack">'+projects.map((name,i)=>button('project','<b>'+name+'</b><span class="sub">'+active().filter(p=>p.parent===name).length+' pages</span>',i,'row')).join('')+'</div>';
+ if(screen==='project') html='<p class="kicker">Workspace / Projects</p><h2>'+project+'</h2>'+button('offline','Offline on this phone')+'<div class="stack">'+rows(ux)+'</div>';
+ if(screen==='search') html='<h2>Find a page</h2><label class="field">Search pages<input id="query" type="search" value="'+esc(query)+'" placeholder="Search by title or project"></label><div id="results" class="stack"></div>';
+ if(screen==='new') html='<h2>New page</h2><form id="editor"><label class="field">Title<input name="title" value="'+esc(draft.title||'')+'" required maxlength="100"></label><label class="field">Notes<textarea name="body">'+esc(draft.body||'')+'</textarea></label><div class="controls"><button class="primary">Create in '+project+'</button>'+button('cancel','Cancel')+'</div></form>';
+ if(screen==='page'&&p) html='<p class="kicker">'+esc(p.parent)+'</p><h2>'+esc(p.title)+'</h2>'+
+ (offline&&p.status!=='Ready'?'<p>This page hasn’t been downloaded to this phone. Reconnect to open it.</p>':'<p class="note">'+esc(p.body||'This note is empty.')+'</p><div class="controls">'+button('delete','Move to Trash',p.id,'danger')+'</div>')+button('project','Back to '+p.parent,projects.indexOf(p.parent));
+ if(screen==='trash') html='<h2>Trash</h2><div class="stack">'+(pages.filter(p=>p.deleted).map(p=>'<div><b>'+esc(p.title)+'</b><span class="sub">'+esc(p.parent)+'</span>'+button('restore','Restore',p.id)+'</div>').join('')||'<p>Trash is empty.</p>')+'</div>';
+ if(screen==='offline'){
+ const ready=ux.filter(p=>p.status==='Ready').length;
+ html='<p class="kicker">'+project+'</p><h2>Offline on this phone</h2><p><b>'+(ready+1)+' of '+(ux.length+1)+' listed pages ready</b></p><div class="check">'+project+' overview · Ready</div>'+
+ ux.map(p=>'<label class="check"><input type="checkbox" value="'+p.id+'" '+(selected.has(p.id)?'checked ':'')+(p.status==='Ready'||p.status==='Downloading'?'disabled':'')+'><span>'+esc(p.title)+'<span class="sub">'+esc(p.status)+'</span></span></label>').join('')+
+ '<div class="controls">'+button('download',ux.some(p=>p.status==='Failed')?'Download / retry selected':'Download selected subpages','','primary')+button('project','Open project',projects.indexOf(project))+'</div>';
+ }
+ $('screen').innerHTML=html;
+ if(screen==='search')results();
+ showNotice();
+ if(focus)(screen==='search'?$('query'):$('screen')).focus();
+}
+function results(){
+ const q=query.trim().toLowerCase();
+ $('results').innerHTML=rows(active().filter(p=>!q||(p.title+' '+p.parent).toLowerCase().includes(q)));
+}
+document.addEventListener('input',e=>{
+ if(e.target.id==='query'){query=e.target.value;results()}
+ if(e.target.form?.id==='editor')draft[e.target.name]=e.target.value;
+});
+document.addEventListener('change',e=>{
+ if(screen==='offline'&&e.target.type==='checkbox'){
+  const id=Number(e.target.value);if(e.target.checked)selected.add(id);else selected.delete(id);
+ }
+});
+document.addEventListener('submit',e=>{
+ if(e.target.id!=='editor')return;
+ e.preventDefault();
+ const data=new FormData(e.target),title=String(data.get('title')).trim();
+ if(!title){notify('Enter a title to create the note.');e.target.elements.title.focus();return}
+ current=Math.max(...pages.map(p=>p.id))+1;
+ pages.push({id:current,title,parent:project,body:data.get('body'),status:'Not downloaded'});
+ draft={};screen='page';render(true);notify('Created “'+title+'”.');
+});
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-act]');if(!b)return;
+ e.preventDefault();
+ const act=b.dataset.act,id=Number(b.dataset.id),p=pages.find(p=>p.id===id);
+ if(act==='reset'){reset();return}
+ if(act==='connection'){offline=!offline;render();notify(offline?'Offline simulation enabled.':'Connection restored.');return}
+ if(act==='download'){
+  if(offline){notify('Reconnect before downloading pages.');return}
+  const pending=active().filter(p=>p.parent===project&&selected.has(p.id)&&['Not downloaded','Failed'].includes(p.status));
+  if(!pending.length){notify('Select a subpage to download.');return}
+  pending.forEach(p=>{p.status='Downloading';selected.delete(p.id)});render();
+  const token=sequence;
+  setTimeout(()=>{
+   if(token!==sequence)return;
+   pending.forEach(p=>{
+    if(offline||(p.id===3&&failNext)){p.status='Failed';selected.add(p.id);if(p.id===3)failNext=false}
+    else p.status='Ready';
+   });
+   if(screen==='offline')render();
+   notify(pending.some(p=>p.status==='Failed')?'A download failed. Retry the selected page.':'Selected pages are ready on this phone.');
+  },650);return;
+ }
+ if(act==='delete'&&p){
+  if(offline){notify('Reconnect before moving a page to Trash.');return}
+  p.deleted=true;project=p.parent;screen='project';render(true);notify('“'+p.title+'” moved to Trash.',p.id);return;
+ }
+ if(act==='restore'&&p){
+  if(offline){notify('Reconnect before restoring a page.');return}
+  p.deleted=false;project=p.parent;screen='project';render(true);notify('“'+p.title+'” restored to '+p.parent+'.');return;
+ }
+ if(act==='open'&&p&&!p.deleted){current=id;project=p.parent;screen='page'}
+ if(act==='home')screen='home';
+ if(act==='new')screen='new';
+ if(act==='cancel'){screen='project';draft={}}
+ if(act==='search'){screen='search';query=''}
+ if(act==='project'){project=projects[id];screen='project'}
+ if(act==='offline')screen='offline';
+ if(act==='trash'){screen='trash';toast=null;clearTimeout(timer)}
+ if(act==='guide-create'){project='UX Design';screen='home';notify('Tap + New page to start a note.')}
+ if(act==='guide-search'){screen='search';query='Meeting notes'}
+ if(act==='guide-offline'){project='UX Design';screen='offline'}
+ if(act==='guide-restore'){project='UX Design';current=1;screen=pages[0].deleted?'trash':'page'}
+ render(true);
+});
+reset();
+</script>
+</html>
